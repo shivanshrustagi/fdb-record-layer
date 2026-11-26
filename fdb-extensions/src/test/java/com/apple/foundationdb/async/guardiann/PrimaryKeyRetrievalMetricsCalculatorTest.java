@@ -50,10 +50,12 @@ import static org.assertj.core.api.Assertions.within;
 class PrimaryKeyRetrievalMetricsCalculatorTest {
     private static final PrimaryKeyRetrievalMetricsCalculator CALCULATOR = new PrimaryKeyRetrievalMetricsCalculator();
     private static final List<Tuple> TRUTH = keys(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+    /** The query vector, which the primary-key calculator does not use. */
+    private static final RealVector QUERY = null;
 
     @Test
     void perfectResultsScoreOne() {
-        final QueryRetrievalMetrics metrics = CALCULATOR.computeQuery(TRUTH, TRUTH, 10);
+        final QueryRetrievalMetrics metrics = CALCULATOR.computeQuery(QUERY, TRUTH, TRUTH, 10);
 
         assertThat(metrics).isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d));
     }
@@ -61,7 +63,8 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
     @Test
     void weakestRecordFirst() {
         // All found, but the 10th nearest first: nDCG 24.510 / 29.966; 9 discordant pairs of K_max = 145.
-        final QueryRetrievalMetrics metrics = CALCULATOR.computeQuery(TRUTH, keys(10, 1, 2, 3, 4, 5, 6, 7, 8, 9), 10);
+        final QueryRetrievalMetrics metrics =
+                CALCULATOR.computeQuery(QUERY, TRUTH, keys(10, 1, 2, 3, 4, 5, 6, 7, 8, 9), 10);
 
         assertThat(metrics.recall()).isEqualTo(1.0d);
         assertThat(metrics.ndcg()).isCloseTo(0.8179d, within(1.0e-4));
@@ -72,9 +75,9 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
     void sameRecordsDifferentPositions() {
         // 2 and 8 missed; 101 and 102 are not in the ground truth. A and B differ only in where 5 and the extras are.
         final QueryRetrievalMetrics resultA =
-                CALCULATOR.computeQuery(TRUTH, keys(1, 5, 3, 4, 101, 6, 7, 102, 9, 10), 10);
+                CALCULATOR.computeQuery(QUERY, TRUTH, keys(1, 5, 3, 4, 101, 6, 7, 102, 9, 10), 10);
         final QueryRetrievalMetrics resultB =
-                CALCULATOR.computeQuery(TRUTH, keys(1, 101, 3, 4, 102, 6, 7, 5, 9, 10), 10);
+                CALCULATOR.computeQuery(QUERY, TRUTH, keys(1, 101, 3, 4, 102, 6, 7, 5, 9, 10), 10);
 
         assertThat(resultA.recall()).isEqualTo(0.8d);
         assertThat(resultB.recall()).isEqualTo(0.8d);
@@ -88,9 +91,9 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
     @Test
     void repeatedResultTakesAPositionButGainsNothing() {
         final QueryRetrievalMetrics withRepeat =
-                CALCULATOR.computeQuery(TRUTH, keys(1, 1, 2, 3, 4, 5, 6, 7, 8, 9), 10);
+                CALCULATOR.computeQuery(QUERY, TRUTH, keys(1, 1, 2, 3, 4, 5, 6, 7, 8, 9), 10);
         final QueryRetrievalMetrics withExtra =
-                CALCULATOR.computeQuery(TRUTH, keys(1, 2, 3, 4, 5, 6, 7, 8, 9, 101), 10);
+                CALCULATOR.computeQuery(QUERY, TRUTH, keys(1, 2, 3, 4, 5, 6, 7, 8, 9, 101), 10);
 
         assertThat(withRepeat.recall()).isEqualTo(0.9d);
         assertThat(withRepeat.ndcg()).isLessThan(withExtra.ndcg());
@@ -99,8 +102,8 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
 
     @Test
     void disjointOrEmptyResultsScoreZero() {
-        final QueryRetrievalMetrics disjoint = CALCULATOR.computeQuery(TRUTH, keys(101, 102, 103), 10);
-        final QueryRetrievalMetrics empty = CALCULATOR.computeQuery(TRUTH, List.of(), 10);
+        final QueryRetrievalMetrics disjoint = CALCULATOR.computeQuery(QUERY, TRUTH, keys(101, 102, 103), 10);
+        final QueryRetrievalMetrics empty = CALCULATOR.computeQuery(QUERY, TRUTH, List.of(), 10);
 
         assertThat(disjoint).isEqualTo(new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d));
         assertThat(empty).isEqualTo(new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d));
@@ -108,14 +111,14 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
 
     @Test
     void onlyTheFirstKRecordsCount() {
-        assertThat(CALCULATOR.computeQuery(TRUTH, keys(1, 2), 2))
+        assertThat(CALCULATOR.computeQuery(QUERY, TRUTH, keys(1, 2), 2))
                 .isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d));
-        assertThat(CALCULATOR.computeQuery(keys(1, 2), keys(1, 7, 8, 9), 4).recall()).isEqualTo(0.5d);
+        assertThat(CALCULATOR.computeQuery(QUERY, keys(1, 2), keys(1, 7, 8, 9), 4).recall()).isEqualTo(0.5d);
     }
 
     @Test
     void emptyGroundTruthIsUndefined() {
-        assertThat(CALCULATOR.computeQuery(List.of(), keys(1), 1)).isSameAs(QueryRetrievalMetrics.UNDEFINED);
+        assertThat(CALCULATOR.computeQuery(QUERY, List.of(), keys(1), 1)).isSameAs(QueryRetrievalMetrics.UNDEFINED);
     }
 
     @Test

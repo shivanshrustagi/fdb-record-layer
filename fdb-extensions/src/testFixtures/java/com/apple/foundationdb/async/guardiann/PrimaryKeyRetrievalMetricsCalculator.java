@@ -20,10 +20,12 @@
 
 package com.apple.foundationdb.async.guardiann;
 
+import com.apple.foundationdb.linear.RealVector;
 import com.apple.foundationdb.tuple.Tuple;
 import com.google.common.math.DoubleMath;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -59,9 +61,14 @@ public final class PrimaryKeyRetrievalMetricsCalculator implements RetrievalMetr
      */
     public static final double UNKNOWN_ORDER_PENALTY = 0.5d;
 
+    /**
+     * {@inheritDoc} The query vector is not used, since results are matched by primary key alone, so it may be
+     * {@code null}.
+     */
     @Nonnull
     @Override
-    public QueryRetrievalMetrics computeQuery(@Nonnull final List<Tuple> groundTruth,
+    public QueryRetrievalMetrics computeQuery(@Nullable final RealVector query,
+                                              @Nonnull final List<Tuple> groundTruth,
                                               @Nonnull final List<Tuple> results,
                                               final int k) {
         final List<Tuple> truth = groundTruth.subList(0, Math.min(k, groundTruth.size()));

@@ -38,8 +38,10 @@ import java.util.function.BiFunction;
  * {@link QueryRetrievalMetrics}), per query and as means over a set of queries (see {@link RetrievalMetrics}).
  *
  * <p>For each query, the calculator obtains the query's ground truth once, runs the search once, and scores the
- * results against the ground truth with {@link #computeQuery}, which is the one method an implementation provides
- * (see {@link PrimaryKeyRetrievalMetricsCalculator}). The ground truth comes from one of two places:
+ * results against the ground truth with {@link #computeQuery}, which is the one method an implementation provides.
+ * {@link PrimaryKeyRetrievalMetricsCalculator} matches results to the ground truth by primary key;
+ * {@link TieAwareRetrievalMetricsCalculator} also accepts a result exactly as near the query as a ground-truth record,
+ * such as a duplicate vector under another primary key. The ground truth comes from one of two places:
  * <ul>
  *   <li><b>A dataset's ground-truth file</b> ({@link #compute}): the exact nearest records the dataset lists per
  *       query. It describes the index only while the index holds exactly the records the file was computed over.</li>
@@ -61,13 +63,15 @@ public interface RetrievalMetricsCalculator {
      * The metrics of the results of one search. Only the first {@code k} records of the ground truth and the first
      * {@code k} results count; the results may hold records outside the ground truth.
      *
+     * @param query the query vector, for implementations that judge results by their distance to it
      * @param groundTruth the primary keys of the query's best records, best first, each at most once
      * @param results the primary keys the search returned, best first
      * @param k the number of results searched for; positive
      * @return the metrics, {@link QueryRetrievalMetrics#UNDEFINED} if the ground truth is empty
      */
     @Nonnull
-    QueryRetrievalMetrics computeQuery(@Nonnull List<Tuple> groundTruth, @Nonnull List<Tuple> results, int k);
+    QueryRetrievalMetrics computeQuery(@Nonnull RealVector query, @Nonnull List<Tuple> groundTruth,
+                                       @Nonnull List<Tuple> results, int k);
 
     /**
      * The metrics of {@code searcher} against ground truth from a dataset's ground-truth file, whose index {@code i}
@@ -145,6 +149,6 @@ public interface RetrievalMetricsCalculator {
         if (groundTruth.isEmpty()) {
             return QueryRetrievalMetrics.UNDEFINED;
         }
-        return computeQuery(groundTruth, searcher.apply(query, k), k);
+        return computeQuery(query, groundTruth, searcher.apply(query, k), k);
     }
 }
