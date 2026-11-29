@@ -90,4 +90,33 @@ public interface OnReadListener extends OnKeyValueReadListener {
                               @Nonnull final UUID vectorUuid, @Nonnull final Transformed<RealVector> vector) {
         // nothing
     }
+
+    /**
+     * Synchronous bookkeeping hook fired once per pruned k-nearest-neighbor search, once it has chosen the clusters to
+     * probe: of the {@code numCandidateClusters} nearest clusters the centroid walk returned (at most
+     * {@link SearchConfig#searchMaxClusters()}), distance-ratio pruning kept {@code numProbedClusters}, whose references
+     * the search then scans. The streaming {@code searchOrderedByDistance} does not fire it, as it probes clusters
+     * lazily rather than choosing a set upfront. The default does nothing.
+     *
+     * @param numCandidateClusters the number of clusters the centroid walk returned
+     * @param numProbedClusters the number of those that the search probes
+     */
+    @SuppressWarnings("unused")
+    default void onClustersProbed(final int numCandidateClusters, final int numProbedClusters) {
+        // nothing
+    }
+
+    /**
+     * Synchronous bookkeeping hook fired once per cluster a pruned k-nearest-neighbor search probed, once the scans of
+     * all its probed clusters are done: of the references the scan of that cluster read, {@code numReplicaReferences}
+     * were replicated copies of other clusters' vectors (a collapsed replica counts once). Like
+     * {@link #onClustersProbed}, the streaming {@code searchOrderedByDistance} does not fire it. The default does
+     * nothing.
+     *
+     * @param numReplicaReferences the number of replica references the scan of the cluster read
+     */
+    @SuppressWarnings("unused")
+    default void onClusterScanned(final int numReplicaReferences) {
+        // nothing
+    }
 }

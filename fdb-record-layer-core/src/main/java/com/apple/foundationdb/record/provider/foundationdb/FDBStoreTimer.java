@@ -809,6 +809,58 @@ public class FDBStoreTimer extends StoreTimer {
         VECTOR_NEIGHBOR_REFERENCES_REAPED("vector neighbor references reaped", false),
         /** Count of vector indexes disabled because a deferred-task count decoded to a negative (corrupt) value. */
         VECTOR_INDEX_DISABLED_ON_NEGATIVE_TASK_COUNT("vector indexes disabled on negative task count", false),
+        /*
+         * A histogram of the number of clusters a k-nearest-neighbor search probes (Guardiann engine): each search
+         * counts once, in the bucket its number of probed clusters falls in. The buckets widen in steps: five of width 2
+         * up to 10, five of width 4 up to 30, five of width 8 up to 70, five of width 10 up to 120, then one up to 128
+         * and one above, so that small search budgets are resolved finely and large ones still get a bucket of their
+         * own. The bucket edges are in GuardiannVectorIndexEngine.OnRead; the total and mean are in
+         * SizeEvents.VECTOR_SEARCH_CLUSTERS_PROBED.
+         */
+        /** Count of vector searches that probed at most 2 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_2("vector searches probing at most 2 clusters", false),
+        /** Count of vector searches that probed 3 to 4 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_4("vector searches probing 3 to 4 clusters", false),
+        /** Count of vector searches that probed 5 to 6 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_6("vector searches probing 5 to 6 clusters", false),
+        /** Count of vector searches that probed 7 to 8 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_8("vector searches probing 7 to 8 clusters", false),
+        /** Count of vector searches that probed 9 to 10 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_10("vector searches probing 9 to 10 clusters", false),
+        /** Count of vector searches that probed 11 to 14 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_14("vector searches probing 11 to 14 clusters", false),
+        /** Count of vector searches that probed 15 to 18 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_18("vector searches probing 15 to 18 clusters", false),
+        /** Count of vector searches that probed 19 to 22 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_22("vector searches probing 19 to 22 clusters", false),
+        /** Count of vector searches that probed 23 to 26 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_26("vector searches probing 23 to 26 clusters", false),
+        /** Count of vector searches that probed 27 to 30 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_30("vector searches probing 27 to 30 clusters", false),
+        /** Count of vector searches that probed 31 to 38 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_38("vector searches probing 31 to 38 clusters", false),
+        /** Count of vector searches that probed 39 to 46 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_46("vector searches probing 39 to 46 clusters", false),
+        /** Count of vector searches that probed 47 to 54 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_54("vector searches probing 47 to 54 clusters", false),
+        /** Count of vector searches that probed 55 to 62 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_62("vector searches probing 55 to 62 clusters", false),
+        /** Count of vector searches that probed 63 to 70 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_70("vector searches probing 63 to 70 clusters", false),
+        /** Count of vector searches that probed 71 to 80 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_80("vector searches probing 71 to 80 clusters", false),
+        /** Count of vector searches that probed 81 to 90 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_90("vector searches probing 81 to 90 clusters", false),
+        /** Count of vector searches that probed 91 to 100 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_100("vector searches probing 91 to 100 clusters", false),
+        /** Count of vector searches that probed 101 to 110 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_110("vector searches probing 101 to 110 clusters", false),
+        /** Count of vector searches that probed 111 to 120 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_120("vector searches probing 111 to 120 clusters", false),
+        /** Count of vector searches that probed 121 to 128 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_LE_128("vector searches probing 121 to 128 clusters", false),
+        /** Count of vector searches that probed more than 128 clusters (Guardiann engine). */
+        VECTOR_SEARCH_CLUSTERS_PROBED_GT_128("vector searches probing more than 128 clusters", false),
         /** Count of the writes to a {@code PendingWritesQueue}. */
         PENDING_WRITES_QUEUE_WRITE("pending writes queue writes", false),
         /** Count of the entries cleared from a {@code PendingWritesQueue}. */
@@ -937,6 +989,23 @@ public class FDBStoreTimer extends StoreTimer {
 
         /** The size of a pending writes queue (recorded when getQueueSize is called).*/
         PENDING_WRITES_QUEUE_SIZE("Pending writes queue size"),
+        /**
+         * The number of clusters the centroid walk of a k-nearest-neighbor search returned, before distance-ratio
+         * pruning (Guardiann engine): one occurrence per search.
+         */
+        VECTOR_SEARCH_CLUSTER_CANDIDATES("vector search candidate clusters"),
+        /**
+         * The number of clusters a k-nearest-neighbor search probed, after distance-ratio pruning (Guardiann engine):
+         * one occurrence per search, so the cumulative value over the count is the mean. Its distribution is in the
+         * {@code VECTOR_SEARCH_CLUSTERS_PROBED_*} {@link Counts}.
+         */
+        VECTOR_SEARCH_CLUSTERS_PROBED("vector search probed clusters"),
+        /**
+         * The number of replica references the scan of a cluster probed by a k-nearest-neighbor search read (Guardiann
+         * engine): one occurrence per probed cluster, so the cumulative value is the replicas a search read in all, and
+         * the cumulative value over the count the mean per probed cluster.
+         */
+        VECTOR_SEARCH_CLUSTER_REPLICAS_SCANNED("vector search replica references per probed cluster"),
         ;
 
         private final String title;

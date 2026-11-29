@@ -466,7 +466,10 @@ final class GuardiannVectorIndexEngine implements VectorIndexEngine {
 
     /**
      * Read listener that attributes Guardiann reads to the store timer. Guardiann has no notion of graph layers, so
-     * reads are counted against the generic index-load counters plus a Guardiann-specific vector-read counter.
+     * reads are counted against the generic index-load counters plus a Guardiann-specific vector-read counter, and each
+     * search's number of probed clusters against {@link FDBStoreTimer.SizeEvents#VECTOR_SEARCH_CLUSTERS_PROBED} and the
+     * {@code VECTOR_SEARCH_CLUSTERS_PROBED_*} histogram, and the replica references it read in each of them against
+     * {@link FDBStoreTimer.SizeEvents#VECTOR_SEARCH_CLUSTER_REPLICAS_SCANNED}.
      */
     static final class OnRead implements OnReadListener {
         @Nonnull
@@ -497,6 +500,70 @@ final class GuardiannVectorIndexEngine implements VectorIndexEngine {
         public void onVectorRead(@Nonnull final UUID clusterId, @Nonnull final Tuple primaryKey,
                                  @Nonnull final UUID vectorUuid, @Nonnull final Transformed<RealVector> vector) {
             timer.increment(FDBStoreTimer.Counts.VECTOR_VECTOR_READS);
+        }
+
+        @Override
+        public void onClustersProbed(final int numCandidateClusters, final int numProbedClusters) {
+            timer.recordSize(FDBStoreTimer.SizeEvents.VECTOR_SEARCH_CLUSTER_CANDIDATES, numCandidateClusters);
+            timer.recordSize(FDBStoreTimer.SizeEvents.VECTOR_SEARCH_CLUSTERS_PROBED, numProbedClusters);
+            timer.increment(clustersProbedBucket(numProbedClusters));
+        }
+
+        @Override
+        public void onClusterScanned(final int numReplicaReferences) {
+            timer.recordSize(FDBStoreTimer.SizeEvents.VECTOR_SEARCH_CLUSTER_REPLICAS_SCANNED, numReplicaReferences);
+        }
+
+        /**
+         * The inclusive upper edges of the buckets of the {@code VECTOR_SEARCH_CLUSTERS_PROBED_*} histogram, in
+         * increasing order; a search probing more clusters than the last edge counts in
+         * {@link FDBStoreTimer.Counts#VECTOR_SEARCH_CLUSTERS_PROBED_GT_128}.
+         */
+        private static final int[] CLUSTERS_PROBED_BUCKET_EDGES = {
+                2, 4, 6, 8, 10,         // width 2
+                14, 18, 22, 26, 30,     // width 4
+                38, 46, 54, 62, 70,     // width 8
+                80, 90, 100, 110, 120,  // width 10
+                128};
+        /** The bucket of each edge of {@link #CLUSTERS_PROBED_BUCKET_EDGES}, at the same position. */
+        private static final FDBStoreTimer.Counts[] CLUSTERS_PROBED_BUCKETS = {
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_2,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_4,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_6,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_8,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_10,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_14,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_18,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_22,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_26,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_30,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_38,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_46,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_54,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_62,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_70,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_80,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_90,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_100,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_110,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_120,
+                FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_LE_128};
+
+        /**
+         * The bucket of the {@code VECTOR_SEARCH_CLUSTERS_PROBED_*} histogram a search that probed
+         * {@code numProbedClusters} clusters counts in.
+         *
+         * @param numProbedClusters the number of clusters the search probed
+         * @return the bucket
+         */
+        @Nonnull
+        static FDBStoreTimer.Counts clustersProbedBucket(final int numProbedClusters) {
+            for (int i = 0; i < CLUSTERS_PROBED_BUCKET_EDGES.length; i++) {
+                if (numProbedClusters <= CLUSTERS_PROBED_BUCKET_EDGES[i]) {
+                    return CLUSTERS_PROBED_BUCKETS[i];
+                }
+            }
+            return FDBStoreTimer.Counts.VECTOR_SEARCH_CLUSTERS_PROBED_GT_128;
         }
 
         @Nonnull

@@ -50,6 +50,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.apple.foundationdb.async.MoreAsyncUtil.mapConcatIterable;
 import static com.apple.foundationdb.async.MoreAsyncUtil.mapIterablePipelined;
@@ -200,7 +201,12 @@ class Search {
                     final DistanceEstimator estimator = primitives.quantizer(accessInfo).estimator();
 
                     return fetchCandidateClusters(readTransaction, primitives, storageTransform, queryVector, searchConfig)
-                            .thenApply(clusters -> pruneClusters(clusters, searchConfig))
+                            .thenApply(clusters -> {
+                                final List<ClusterMetadataWithDistance> probedClusters =
+                                        pruneClusters(clusters, searchConfig);
+                                getOnReadListener().onClustersProbed(clusters.size(), probedClusters.size());
+                                return probedClusters;
+                            })
                             .thenCompose(clusters ->
                                     retrieveVectorReferencesFromClusters(readTransaction, primitives,
                                             storageTransform, estimator, transformedQueryVector, clusters, k, searchConfig))
@@ -320,12 +326,27 @@ class Search {
                 MoreAsyncUtil.iterableFromCollection(
                         CompletableFuture.completedFuture(clusters), getExecutor());
 
+        // The replica references the scan of each probed cluster reads, reported once all the scans are done.
+        final Map<UUID, AtomicInteger> replicasScanned = Maps.newLinkedHashMapWithExpectedSize(clusters.size());
+        for (final ClusterMetadataWithDistance cluster : clusters) {
+            replicasScanned.put(cluster.clusterMetadata().id(), new AtomicInteger());
+        }
+
         final AsyncIterable<VectorReferenceAndDistance> vectorReferenceAndDistancesIterable =
                 AsyncUtil.mapIterable(mapConcatIterable(getExecutor(), boundedClusterMetadataIterable,
-                                clusterMetadataWithDistance ->
-                                        primitives.fetchVectorReferencesIterable(readTransaction,
-                                                storageTransform,
-                                                clusterMetadataWithDistance.clusterMetadata().id()),
+                                clusterMetadataWithDistance -> {
+                                    final UUID clusterId = clusterMetadataWithDistance.clusterMetadata().id();
+                                    final AtomicInteger replicas = replicasScanned.get(clusterId);
+                                    return AsyncUtil.mapIterable(
+                                            primitives.fetchVectorReferencesIterable(readTransaction,
+                                                    storageTransform, clusterId),
+                                            vectorReference -> {
+                                                if (!vectorReference.isPrimaryCopy()) {
+                                                    replicas.incrementAndGet();
+                                                }
+                                                return vectorReference;
+                                            });
+                                },
                                 searchConfig.searchConcurrency()),
                         vectorReference -> {
                             final double distance =
@@ -337,7 +358,15 @@ class Search {
                 DistinctTopK.min(Comparator.comparing(VectorReferenceAndDistance::distance)
                         .thenComparing(d -> d.vectorReference().id()), searchConfig.candidatePoolSize(k));
 
-        return distinctTopK.collect(vectorReferenceAndDistancesIterable, getExecutor());
+        // The collector exhausts the scans, so the counts are complete once it is done.
+        return distinctTopK.collect(vectorReferenceAndDistancesIterable, getExecutor())
+                .thenApply(topReferences -> {
+                    final OnReadListener onReadListener = getOnReadListener();
+                    for (final AtomicInteger replicas : replicasScanned.values()) {
+                        onReadListener.onClusterScanned(replicas.get());
+                    }
+                    return topReferences;
+                });
     }
 
     /**
