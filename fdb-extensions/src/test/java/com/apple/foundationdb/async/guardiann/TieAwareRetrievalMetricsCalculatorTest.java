@@ -64,8 +64,9 @@ class TieAwareRetrievalMetricsCalculatorTest {
         final TieAwareRetrievalMetricsCalculator calculator = calculatorOver(records(Map.of(101, 10.0d)));
         final List<Tuple> results = keys(1, 2, 3, 4, 5, 6, 7, 8, 9, 101);
 
+        // Tie-aware, everything is found in order; by primary key, 10 is missed.
         assertThat(calculator.computeQuery(QUERY, TRUTH, results, 10))
-                .isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d));
+                .isEqualTo(new QueryRetrievalMetrics(1.0d, 0.9d, 1.0d, 1.0d));
         assertThat(BY_PRIMARY_KEY.computeQuery(QUERY, TRUTH, results, 10).recall()).isEqualTo(0.9d);
     }
 
@@ -75,12 +76,12 @@ class TieAwareRetrievalMetricsCalculatorTest {
         final TieAwareRetrievalMetricsCalculator calculator = calculatorOver(records(Map.of(103, 3.0d)));
 
         assertThat(calculator.computeQuery(QUERY, TRUTH, keys(1, 2, 103, 4, 5, 6, 7, 8, 9, 10), 10))
-                .isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d));
+                .isEqualTo(new QueryRetrievalMetrics(1.0d, 0.9d, 1.0d, 1.0d));
     }
 
     @Test
     void onlyDistancesWithinTheToleranceAreTied() {
-        // 102 is within the tolerance of 10's distance; 104 is not.
+        // 102 is within epsilon of 10's distance; 104 is not.
         final TieAwareRetrievalMetricsCalculator calculator =
                 calculatorOver(records(Map.of(102, 10.0d + 5.0e-7, 104, 10.001d)));
 
@@ -99,8 +100,22 @@ class TieAwareRetrievalMetricsCalculatorTest {
         final List<Tuple> results = keys(1, 2, 3, 4, 6, 5, 7, 8, 9, 10);
 
         assertThat(calculator.computeQuery(QUERY, TRUTH, results, 10))
-                .isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d));
+                .isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d, 1.0d));
         assertThat(BY_PRIMARY_KEY.computeQuery(QUERY, TRUTH, results, 10).kendallSimilarity()).isLessThan(1.0d);
+    }
+
+    @Test
+    void idRecallIsAgainstTheNearestOfTheGroundTruth() {
+        // The ground truth lists 5 first, but by distance its 3 nearest are 1, 2 and 3: all of them are found.
+        final TieAwareRetrievalMetricsCalculator calculator = calculatorOver(records(Map.of()));
+        final List<Tuple> truth = keys(5, 1, 2, 3);
+        final List<Tuple> results = keys(1, 2, 3);
+
+        final QueryRetrievalMetrics metrics = calculator.computeQuery(QUERY, truth, results, 3);
+        assertThat(metrics.recall()).isEqualTo(1.0d);
+        assertThat(metrics.idRecall()).isEqualTo(1.0d);
+        // By primary key, the first 3 of the ground truth as given count: 5 is missed.
+        assertThat(BY_PRIMARY_KEY.computeQuery(QUERY, truth, results, 3).idRecall()).isEqualTo(2.0d / 3.0d);
     }
 
     @Test
@@ -135,7 +150,7 @@ class TieAwareRetrievalMetricsCalculatorTest {
     }
 
     @Test
-    void recallFollowsTheTieAwareRecallRule() {
+    void recallsFollowTheTieAwareRecallRule() {
         final Random random = new Random(0xdecafL);
         final Metric metric = Metric.EUCLIDEAN_SQUARE_METRIC;
         final List<PrimaryKeyAndVector> base = new ArrayList<>(CommonTestHelpers.randomVectors(random, 4, 300));
@@ -166,7 +181,8 @@ class TieAwareRetrievalMetricsCalculatorTest {
                 final RealVector vector = records.get(primaryKey);
                 return vector == null ? Double.POSITIVE_INFINITY : metric.distance(query, vector);
             };
-            assertThat(calculator.computeQuery(query, truth, results, k).recall())
+            final QueryRetrievalMetrics metrics = calculator.computeQuery(query, truth, results, k);
+            assertThat(new Recalls(metrics.recall(), metrics.idRecall()))
                     .as("query %d", q)
                     .isEqualTo(tieAwareRecallRule(truth, results, k, distance));
         }
@@ -187,6 +203,7 @@ class TieAwareRetrievalMetricsCalculatorTest {
 
         assertThat(metrics.countedQueries()).isEqualTo(2);
         assertThat(metrics.meanRecall()).isEqualTo(1.0d);
+        assertThat(metrics.meanIdRecall()).isEqualTo(1.0d);
         assertThat(metrics.meanNdcg()).isEqualTo(1.0d);
         assertThat(metrics.meanKendallSimilarity()).isEqualTo(1.0d);
     }
@@ -194,9 +211,11 @@ class TieAwareRetrievalMetricsCalculatorTest {
     /**
      * An independent statement of the tie-aware recall rule: the reference set is the ground truth's {@code k}
      * nearest records, and a distinct result is a hit if it is one of them or its distance to the query is at most
-     * the farthest one's distance plus {@code 1e-6}. Recall is {@code min(hits, k) / k}.
+     * the farthest one's distance plus {@code 1e-6}. Recall is {@code min(hits, k) / k}; the id-based recall is the
+     * share of the reference set among the distinct results.
      */
-    private static double tieAwareRecallRule(@Nonnull final List<Tuple> truth, @Nonnull final List<Tuple> results,
+    @Nonnull
+    private static Recalls tieAwareRecallRule(@Nonnull final List<Tuple> truth, @Nonnull final List<Tuple> results,
                                              final int k, @Nonnull final ToDoubleFunction<Tuple> distance) {
         record Scored(Tuple id, double distance) { }
 
@@ -211,7 +230,12 @@ class TieAwareRetrievalMetricsCalculatorTest {
         final long hits = distinct.stream()
                 .filter(id -> nearestIds.contains(id) || distance.applyAsDouble(id) <= threshold)
                 .count();
-        return (double) Math.min(hits, k) / k;
+        final long idHits = distinct.stream().filter(nearestIds::contains).count();
+        return new Recalls((double) Math.min(hits, k) / k, (double) idHits / k);
+    }
+
+    /** The tie-aware and the id-based recall of one search. */
+    private record Recalls(double recall, double idRecall) {
     }
 
     /** Records 1 to 10 at distances 1 to 10 from the query, plus the given extra records at the given distances. */

@@ -25,14 +25,18 @@ package com.apple.foundationdb.async.guardiann;
  * {@link RetrievalMetricsCalculator}). Each is in {@code [0, 1]}, higher is better, and {@link Double#NaN} if the query
  * has no ground truth.
  *
- * @param recall the share of the ground truth found
+ * @param recall the share of the ground truth found, as the calculator judges a result a hit (for
+ *        {@link TieAwareRetrievalMetricsCalculator}, a record tied with one of the ground truth also counts)
+ * @param idRecall the share of the ground truth found by primary key alone: a result counts only if the ground truth
+ *        lists it. Equal to {@code recall} for {@link PrimaryKeyRetrievalMetricsCalculator}
  * @param ndcg the normalized discounted cumulative gain: how near the top the best records were found
  * @param kendallSimilarity one minus Fagin's normalized top-k Kendall distance: how much the order of the results
  *        agrees with that of the ground truth
  */
-public record QueryRetrievalMetrics(double recall, double ndcg, double kendallSimilarity) {
+public record QueryRetrievalMetrics(double recall, double idRecall, double ndcg, double kendallSimilarity) {
     /** The metrics of a query without ground truth. */
-    public static final QueryRetrievalMetrics UNDEFINED = new QueryRetrievalMetrics(Double.NaN, Double.NaN, Double.NaN);
+    public static final QueryRetrievalMetrics UNDEFINED =
+            new QueryRetrievalMetrics(Double.NaN, Double.NaN, Double.NaN, Double.NaN);
 
     /**
      * Whether the query had ground truth to measure against.

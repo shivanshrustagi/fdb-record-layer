@@ -41,7 +41,7 @@ import java.util.stream.IntStream;
  * a duplicate vector under another primary key). Set {@code G} the first {@code k} records of the ground truth and
  * {@code R} the first {@code k} distinct results:
  * <ul>
- *     <li>recall is {@code |R ∩ G| / |G|};</li>
+ *     <li>recall is {@code |R ∩ G| / |G|}, and so is the id-based recall;</li>
  *     <li>nDCG gives the record at rank {@code i} (from 0) of {@code G} a gain of {@code k - i}, discounts the result
  *     at position {@code j} (from 0, over the first {@code k} results as returned) by {@code 1 / log2(j + 2)}, and
  *     divides by the gain of {@code G} itself; a repeated result takes a position but gains nothing;</li>
@@ -81,8 +81,10 @@ public final class PrimaryKeyRetrievalMetricsCalculator implements RetrievalMetr
         }
         final List<Tuple> distinctResults = results.stream().distinct().limit(k).toList();
 
+        final double recall = recall(groundTruthRanks, distinctResults);
         return new QueryRetrievalMetrics(
-                recall(groundTruthRanks, distinctResults),
+                recall,
+                recall,
                 ndcg(groundTruthRanks, results, k),
                 kendallSimilarity(groundTruthRanks, distinctResults)
         );

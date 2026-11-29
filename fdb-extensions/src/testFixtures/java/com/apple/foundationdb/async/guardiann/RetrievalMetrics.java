@@ -20,6 +20,7 @@
 
 package com.apple.foundationdb.async.guardiann;
 
+import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 
 import javax.annotation.Nonnull;
@@ -28,17 +29,19 @@ import java.util.function.ToDoubleFunction;
 
 /**
  * The metrics of a set of queries (see {@link RetrievalMetricsCalculator}): each query's, in query order, and their
- * means over the queries that had ground truth.
+ * means over the queries that had ground truth. {@link #percentile} and {@link #min} summarize the spread of any one
+ * metric over the same queries.
  *
  * @param perQuery the metrics of each query, in query order ({@link QueryRetrievalMetrics#UNDEFINED} for a query
  *        without ground truth)
  * @param countedQueries the number of queries that had ground truth
  * @param meanRecall the mean recall
+ * @param meanIdRecall the mean id-based recall
  * @param meanNdcg the mean nDCG
  * @param meanKendallSimilarity the mean Kendall similarity
  */
 public record RetrievalMetrics(@Nonnull List<QueryRetrievalMetrics> perQuery, int countedQueries, double meanRecall,
-                               double meanNdcg, double meanKendallSimilarity) {
+                               double meanIdRecall, double meanNdcg, double meanKendallSimilarity) {
     public RetrievalMetrics {
         perQuery = ImmutableList.copyOf(perQuery);
     }
@@ -52,9 +55,43 @@ public record RetrievalMetrics(@Nonnull List<QueryRetrievalMetrics> perQuery, in
      */
     @Nonnull
     public static RetrievalMetrics of(@Nonnull final List<QueryRetrievalMetrics> perQuery) {
-        final List<QueryRetrievalMetrics> defined = perQuery.stream().filter(QueryRetrievalMetrics::isDefined).toList();
+        final List<QueryRetrievalMetrics> defined = defined(perQuery);
         return new RetrievalMetrics(perQuery, defined.size(), mean(defined, QueryRetrievalMetrics::recall),
-                mean(defined, QueryRetrievalMetrics::ndcg), mean(defined, QueryRetrievalMetrics::kendallSimilarity));
+                mean(defined, QueryRetrievalMetrics::idRecall), mean(defined, QueryRetrievalMetrics::ndcg),
+                mean(defined, QueryRetrievalMetrics::kendallSimilarity));
+    }
+
+    /**
+     * The nearest-rank percentile of {@code metric} over the queries that had ground truth: with those values sorted
+     * ascending, the one at index {@code max(0, ceil(fraction * n) - 1)}. For example
+     * {@code percentile(QueryRetrievalMetrics::recall, 0.05d)} is the recall that 95% of the queries reach or beat.
+     *
+     * @param metric the metric of a query, e.g. {@code QueryRetrievalMetrics::recall}
+     * @param fraction the percentile as a fraction, in {@code [0, 1]}
+     * @return the percentile, {@link Double#NaN} if no query had ground truth
+     */
+    public double percentile(@Nonnull final ToDoubleFunction<QueryRetrievalMetrics> metric, final double fraction) {
+        Preconditions.checkArgument(fraction >= 0.0d && fraction <= 1.0d, "fraction must be in [0, 1]");
+        final double[] sorted = defined(perQuery).stream().mapToDouble(metric).sorted().toArray();
+        if (sorted.length == 0) {
+            return Double.NaN;
+        }
+        return sorted[Math.max(0, (int)Math.ceil(fraction * sorted.length) - 1)];
+    }
+
+    /**
+     * The smallest value of {@code metric} over the queries that had ground truth: that of the worst query.
+     *
+     * @param metric the metric of a query, e.g. {@code QueryRetrievalMetrics::recall}
+     * @return the minimum, {@link Double#NaN} if no query had ground truth
+     */
+    public double min(@Nonnull final ToDoubleFunction<QueryRetrievalMetrics> metric) {
+        return defined(perQuery).stream().mapToDouble(metric).min().orElse(Double.NaN);
+    }
+
+    @Nonnull
+    private static List<QueryRetrievalMetrics> defined(@Nonnull final List<QueryRetrievalMetrics> perQuery) {
+        return perQuery.stream().filter(QueryRetrievalMetrics::isDefined).toList();
     }
 
     private static double mean(@Nonnull final List<QueryRetrievalMetrics> metrics,

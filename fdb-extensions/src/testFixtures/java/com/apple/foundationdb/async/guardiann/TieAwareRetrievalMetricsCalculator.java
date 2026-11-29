@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
 
 /**
  * A {@link RetrievalMetricsCalculator} that does not penalize a search for returning a different record at the same
@@ -49,13 +50,16 @@ import java.util.function.Function;
  *     <li>{@code G}, the reference set: the ground-truth records, re-sorted by exact distance to the query and cut to
  *     the first {@code k}. The order of the given ground truth is ignored.</li>
  *     <li>{@code t}: the distance of the farthest record of {@code G}.</li>
- *     <li>Two distances are <em>tied</em> if they differ by at most the tolerance ({@link #DEFAULT_TOLERANCE} unless
+ *     <li>Two distances are <em>tied</em> if they differ by at most {@code epsilon} ({@link #EPSILON} unless
  *     given).</li>
  *     <li>{@code R}: the first {@code k} distinct results.</li>
  * </ul>
  *
  * <p><b>Recall</b>: a result is a hit if it is in {@code G} or its distance to the query is at most
- * {@code t + tolerance}. Recall is {@code min(hits, |G|) / |G|}.
+ * {@code t + epsilon}. Recall is {@code min(hits, |G|) / |G|}.
+ *
+ * <p><b>Id-based recall</b>: the share of {@code G} found by primary key alone, {@code |R ∩ G| / |G|}, ties ignored.
+ * Next to recall, the gap between the two is how much of the recall comes from tied records.
  *
  * <p><b>nDCG and Kendall similarity</b>: the result list is rewritten, then scored by
  * {@link PrimaryKeyRetrievalMetricsCalculator} against {@code G}:
@@ -68,7 +72,7 @@ import java.util.function.Function;
  * A result can count toward recall but score as outside {@code G} here: e.g. when there are more tied results than
  * tied records of {@code G} to rename them to.
  *
- * <p>If no distances are tied and the ground truth is exact under {@code metric}, all three metrics equal those of
+ * <p>If no distances are tied and the ground truth is exact under {@code metric}, all the metrics equal those of
  * {@link PrimaryKeyRetrievalMetricsCalculator}.
  *
  * <p>For ground truth over the live records ({@link #computeDynamic}), pass the same metric and live records, e.g.
@@ -77,52 +81,53 @@ import java.util.function.Function;
  */
 public final class TieAwareRetrievalMetricsCalculator implements RetrievalMetricsCalculator {
     /**
-     * The default tolerance within which two distances count as tied, absorbing floating-point rounding. It is
-     * absolute, so a metric with large distances (e.g. squared Euclidean over large vectors) may need a larger one.
+     * The default {@code epsilon}: the largest difference at which two distances still count as tied, absorbing
+     * floating-point rounding. It is absolute, so a metric with large distances (e.g. squared Euclidean over large
+     * vectors) may need a larger one.
      */
-    public static final double DEFAULT_TOLERANCE = 1e-6;
+    public static final double EPSILON = 1e-6;
 
     @Nonnull
     private final Metric metric;
     @Nonnull
     private final Function<Tuple, ? extends RealVector> vectors;
-    private final double tolerance;
+    private final double epsilon;
     @Nonnull
     private final PrimaryKeyRetrievalMetricsCalculator primaryKeyCalculator =
             new PrimaryKeyRetrievalMetricsCalculator();
 
     /**
      * Creates a calculator that measures the distance from the query to a record's vector by {@code metric}, treating
-     * distances within {@link #DEFAULT_TOLERANCE} as tied.
+     * distances within {@link #EPSILON} as tied.
      *
      * @param metric the distance metric, normally the one the ground truth was computed with
      * @param vectors looks up a record's original vector by primary key; returns {@code null} if the record is not live
      */
     public TieAwareRetrievalMetricsCalculator(@Nonnull final Metric metric,
                                               @Nonnull final Function<Tuple, ? extends RealVector> vectors) {
-        this(metric, vectors, DEFAULT_TOLERANCE);
+        this(metric, vectors, EPSILON);
     }
 
     /**
      * Creates a calculator that measures the distance from the query to a record's vector by {@code metric}, treating
-     * distances within {@code tolerance} as tied.
+     * distances within {@code epsilon} as tied.
      *
      * @param metric the distance metric, normally the one the ground truth was computed with
      * @param vectors looks up a record's original vector by primary key; returns {@code null} if the record is not live
-     * @param tolerance the largest difference at which two distances still count as tied; not negative
+     * @param epsilon the largest difference at which two distances still count as tied; not negative
      */
     public TieAwareRetrievalMetricsCalculator(@Nonnull final Metric metric,
                                               @Nonnull final Function<Tuple, ? extends RealVector> vectors,
-                                              final double tolerance) {
-        Preconditions.checkArgument(tolerance >= 0.0d, "tolerance must not be negative");
+                                              final double epsilon) {
+        Preconditions.checkArgument(epsilon >= 0.0d, "epsilon must not be negative");
         this.metric = metric;
         this.vectors = vectors;
-        this.tolerance = tolerance;
+        this.epsilon = epsilon;
     }
 
     /**
      * Creates a calculator that looks up vectors in {@code records} (e.g. the records live in the index), treating
-     * distances within {@link #DEFAULT_TOLERANCE} as tied. A primary key missing from {@code records} is not live.
+     * distances within {@link #EPSILON} as tied. A primary key missing from {@code records} is not live.
      *
      * @param metric the distance metric, normally that of the index
      * @param records the records' original vectors by primary key; read on each call, not copied
@@ -138,7 +143,8 @@ public final class TieAwareRetrievalMetricsCalculator implements RetrievalMetric
      * {@inheritDoc}
      *
      * <p>Unlike the general contract, the whole ground truth is re-sorted by exact distance to {@code query} before it
-     * is cut to {@code k}, so its given order does not matter. Every ground-truth record must have a vector.
+     * is cut to {@code k}, so its given order does not matter. Every ground-truth record must have a vector. Each
+     * record's vector is looked up at most once per call.
      *
      * @throws IllegalStateException if a ground-truth record has no vector
      */
@@ -148,12 +154,18 @@ public final class TieAwareRetrievalMetricsCalculator implements RetrievalMetric
                                               @Nonnull final List<Tuple> groundTruth,
                                               @Nonnull final List<Tuple> results,
                                               final int k) {
+        // The distance of each record looked at, so that each vector is looked up once (it may be read from disk).
+        final Map<Tuple, Double> distances = new HashMap<>();
+        final ToDoubleFunction<Tuple> distanceOf =
+                primaryKey -> distances.computeIfAbsent(primaryKey, key -> distance(query, key));
+
         // The ground truth of the query, nearest first; the k nearest are the reference set.
         final List<Scored> nearest = new ArrayList<>(groundTruth.size());
         for (final Tuple primaryKey : groundTruth) {
-            final RealVector vector = vectors.apply(primaryKey);
-            Preconditions.checkState(vector != null, "no vector for ground-truth record %s", primaryKey);
-            nearest.add(new Scored(primaryKey, metric.distance(query, vector)));
+            final double distance = distanceOf.applyAsDouble(primaryKey);
+            Preconditions.checkState(distance != Double.POSITIVE_INFINITY, "no vector for ground-truth record %s",
+                    primaryKey);
+            nearest.add(new Scored(primaryKey, distance));
         }
         nearest.sort(Comparator.comparingDouble(Scored::distance));
         if (nearest.size() > k) {
@@ -162,7 +174,7 @@ public final class TieAwareRetrievalMetricsCalculator implements RetrievalMetric
         if (nearest.isEmpty()) {
             return QueryRetrievalMetrics.UNDEFINED;
         }
-        final double threshold = nearest.get(nearest.size() - 1).distance() + tolerance;
+        final double threshold = nearest.get(nearest.size() - 1).distance() + epsilon;
         final Set<Tuple> nearestIds = new HashSet<>();
         for (final Scored scored : nearest) {
             nearestIds.add(scored.primaryKey());
@@ -170,21 +182,27 @@ public final class TieAwareRetrievalMetricsCalculator implements RetrievalMetric
         final List<Tuple> distinctResults = results.stream().distinct().limit(k).toList();
 
         // Recall: a result is a hit if it is in the reference set, or if it is no farther from the query than the
-        // reference set's farthest record (plus the tolerance).
+        // reference set's farthest record (plus epsilon). Id-based recall: only the first kind counts.
         long hits = 0L;
+        long idHits = 0L;
         for (final Tuple primaryKey : distinctResults) {
-            if (nearestIds.contains(primaryKey) || distance(query, primaryKey) <= threshold) {
+            if (nearestIds.contains(primaryKey)) {
+                hits++;
+                idHits++;
+            } else if (distanceOf.applyAsDouble(primaryKey) <= threshold) {
                 hits++;
             }
         }
         final double recall = (double) Math.min(hits, nearest.size()) / nearest.size();
+        final double idRecall = (double) idHits / nearest.size();
 
         // nDCG and Kendall similarity: the results with tied records substituted, scored by primary key.
         final List<Tuple> nearestKeys = nearest.stream().map(Scored::primaryKey).toList();
-        final List<Tuple> substitutedResults = substituteTies(query, nearest, nearestIds, distinctResults, results, k);
+        final List<Tuple> substitutedResults =
+                substituteTies(distanceOf, nearest, nearestIds, distinctResults, results, k);
         final QueryRetrievalMetrics byPrimaryKey =
                 primaryKeyCalculator.computeQuery(query, nearestKeys, substitutedResults, k);
-        return new QueryRetrievalMetrics(recall, byPrimaryKey.ndcg(), byPrimaryKey.kendallSimilarity());
+        return new QueryRetrievalMetrics(recall, idRecall, byPrimaryKey.ndcg(), byPrimaryKey.kendallSimilarity());
     }
 
     /**
@@ -199,17 +217,18 @@ public final class TieAwareRetrievalMetricsCalculator implements RetrievalMetric
      * </ol>
      */
     @Nonnull
-    private List<Tuple> substituteTies(@Nonnull final RealVector query, @Nonnull final List<Scored> nearest,
+    private List<Tuple> substituteTies(@Nonnull final ToDoubleFunction<Tuple> distanceOf,
+                                       @Nonnull final List<Scored> nearest,
                                        @Nonnull final Set<Tuple> nearestIds, @Nonnull final List<Tuple> distinctResults,
                                        @Nonnull final List<Tuple> results, final int k) {
         // The rank of each listed record, and the group of tied ranks each rank belongs to: consecutive ranks whose
-        // distances are within the tolerance are in the same group.
+        // distances are within epsilon are in the same group.
         final Map<Tuple, Integer> ranks = new HashMap<>();
         final int[] groups = new int[nearest.size()];
         for (int rank = 0; rank < nearest.size(); rank++) {
             ranks.put(nearest.get(rank).primaryKey(), rank);
             final boolean tiedWithPrevious =
-                    rank > 0 && nearest.get(rank).distance() - nearest.get(rank - 1).distance() <= tolerance;
+                    rank > 0 && nearest.get(rank).distance() - nearest.get(rank - 1).distance() <= epsilon;
             groups[rank] = rank == 0 ? 0 : groups[rank - 1] + (tiedWithPrevious ? 0 : 1);
         }
 
@@ -223,14 +242,14 @@ public final class TieAwareRetrievalMetricsCalculator implements RetrievalMetric
                 taken[rank] = true;
             }
         }
-        // Then every other result within the tolerance of a rank not taken takes the nearest such rank.
+        // Then every other result within epsilon of a rank not taken takes the lowest such rank.
         for (int i = 0; i < distinctResults.size(); i++) {
             if (rankOfResult[i] >= 0) {
                 continue;
             }
-            final double distance = distance(query, distinctResults.get(i));
+            final double distance = distanceOf.applyAsDouble(distinctResults.get(i));
             for (int rank = 0; rank < nearest.size(); rank++) {
-                if (!taken[rank] && Math.abs(nearest.get(rank).distance() - distance) <= tolerance) {
+                if (!taken[rank] && Math.abs(nearest.get(rank).distance() - distance) <= epsilon) {
                     rankOfResult[i] = rank;
                     taken[rank] = true;
                     break;

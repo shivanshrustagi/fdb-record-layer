@@ -57,7 +57,7 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
     void perfectResultsScoreOne() {
         final QueryRetrievalMetrics metrics = CALCULATOR.computeQuery(QUERY, TRUTH, TRUTH, 10);
 
-        assertThat(metrics).isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d));
+        assertThat(metrics).isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d, 1.0d));
     }
 
     @Test
@@ -105,14 +105,14 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
         final QueryRetrievalMetrics disjoint = CALCULATOR.computeQuery(QUERY, TRUTH, keys(101, 102, 103), 10);
         final QueryRetrievalMetrics empty = CALCULATOR.computeQuery(QUERY, TRUTH, List.of(), 10);
 
-        assertThat(disjoint).isEqualTo(new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d));
-        assertThat(empty).isEqualTo(new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d));
+        assertThat(disjoint).isEqualTo(new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d, 0.0d));
+        assertThat(empty).isEqualTo(new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d, 0.0d));
     }
 
     @Test
     void onlyTheFirstKRecordsCount() {
         assertThat(CALCULATOR.computeQuery(QUERY, TRUTH, keys(1, 2), 2))
-                .isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d));
+                .isEqualTo(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d, 1.0d));
         assertThat(CALCULATOR.computeQuery(QUERY, keys(1, 2), keys(1, 7, 8, 9), 4).recall()).isEqualTo(0.5d);
     }
 
@@ -134,10 +134,11 @@ class PrimaryKeyRetrievalMetricsCalculatorTest {
         }, queries, groundTruth, 2);
 
         assertThat(searches).hasValue(2);
-        assertThat(metrics.perQuery()).containsExactly(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d),
-                QueryRetrievalMetrics.UNDEFINED, new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d));
+        assertThat(metrics.perQuery()).containsExactly(new QueryRetrievalMetrics(1.0d, 1.0d, 1.0d, 1.0d),
+                QueryRetrievalMetrics.UNDEFINED, new QueryRetrievalMetrics(0.0d, 0.0d, 0.0d, 0.0d));
         assertThat(metrics.countedQueries()).isEqualTo(2);
         assertThat(metrics.meanRecall()).isEqualTo(0.5d);
+        assertThat(metrics.meanIdRecall()).isEqualTo(0.5d);
         assertThat(metrics.meanNdcg()).isEqualTo(0.5d);
         assertThat(metrics.meanKendallSimilarity()).isEqualTo(0.5d);
     }
